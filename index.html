@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4f6bed">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="학습앱">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+<title>우리 집 학습 앱</title>
+<style>
+:root{--bg:#f6f7fb;--card:#fff;--text:#1d2330;--sub:#6b7280;--accent:#4f6bed;--ok:#16a34a;--bad:#dc2626;--line:#e5e7eb;box-sizing:border-box}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px)}
+header{padding:12px 16px;display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:17px;margin:0}
+.kids{display:flex;gap:6px}
+.kids button{border:1px solid var(--line);background:none;color:var(--text);padding:6px 12px;border-radius:999px;cursor:pointer;font-size:14px}
+.kids button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+main{flex:1;overflow:auto;padding:16px;max-width:900px;width:100%;margin:0 auto;padding-bottom:90px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;padding:14px 4px;border:0;background:none;color:var(--sub);font-size:15px;cursor:pointer}
+nav button.on{color:var(--accent);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea{padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--text);font-size:16px;font-family:inherit}
+textarea{width:100%;min-height:70px}
+input[type=text],input[type=number]{flex:1;min-width:120px}
+button.p{background:var(--accent);color:#fff;border:0;padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px}
+button.s{background:none;border:1px solid var(--line);color:var(--text);padding:8px 12px;border-radius:8px;cursor:pointer;font-size:14px}
+button:disabled{opacity:.4}
+.item{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border:0}
+.tag{font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 6px;color:var(--sub);white-space:nowrap}
+.done{text-decoration:line-through;color:var(--sub)}
+.muted{color:var(--sub);font-size:14px}
+.box{margin-top:8px;padding:12px;background:var(--bg);border-radius:8px;font-size:15px;white-space:pre-wrap}
+.stat{font-size:22px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <h1>우리 집 학습 앱</h1>
+  <div class="kids" id="kids"></div>
+</header>
+<main id="main"></main>
+<nav id="nav"></nav>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// 1. Firebase 콘솔에서 복사한 설정 값을 아래에 붙여 넣으세요.
+const FIREBASE_CONFIG = {
+  apiKey: "여기에_붙여넣기",
+  authDomain: "여기에_붙여넣기",
+  projectId: "여기에_붙여넣기",
+  appId: "여기에_붙여넣기"
+};
+
+const SUBJ = {
+  "초5": ["국어","수학","사회","과학","영어"],
+  "중1": ["국어","수학","사회","과학","영어","도덕","한문","기술가정"]
+};
+const KIDS = [
+  {id:"k1", name:"큰딸", grade:"중1"},
+  {id:"k2", name:"작은딸", grade:"초5"}
+];
+const TABS = [["today","오늘"],["bank","문제"],["ask","질문"],["log","기록"]];
+const KEY = "study-app-v1";
+
+let db = {plans:[], bank:[], wrong:{}, logs:[]};
+let kid = "k1", tab = "today", solving = null;
+
+const uid = () => Math.random().toString(36).slice(2,9);
+const today = () => { const d = new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = id => document.getElementById(id);
+const kidObj = () => KIDS.find(k => k.id === kid);
+
+// Firebase: 구글 로그인 후 내 기록을 실시간으로 동기화
+let fbDb = null, fbAuth = null, user = null;
+function initFirebase(){
+  firebase.initializeApp(FIREBASE_CONFIG);
+  fbAuth = firebase.auth();
+  fbDb = firebase.firestore();
+  fbAuth.onAuthStateChanged(u => {
+    user = u;
+    if (!u) { db = {plans:[], bank:[], wrong:{}, logs:[]}; render(); return; }
+    fbDb.doc("users/" + u.uid).onSnapshot(snap => {
+      // 내가 방금 보낸 저장은 이미 화면에 반영돼 있으므로 다시 그리지 않음
+      if (snap.metadata.hasPendingWrites) return;
+      db = {plans:[], bank:[], wrong:{}, logs:[], ...(snap.exists ? snap.data() : {})};
+      render();
+    }, err => alert("불러오기 실패: " + err.message));
+  });
+}
+function save(){
+  if (!user || !fbDb) return;
+  fbDb.doc("users/" + user.uid).set(db).catch(e => alert("저장 실패: " + e.message));
+}
+function loginView(){
+  return `<div class="card">
+    <strong>구글 계정으로 로그인하세요</strong>
+    <p class="muted" style="margin:8px 0">같은 구글 계정으로 노트북과 태블릿에 로그인하면 같은 기록이 보입니다.</p>
+    <button class="p" id="login">구글로 로그인</button>
+  </div>`;
+}
+function change(fn){ fn(); save(); render(); }
+
+function render(){
+  if (!user) { $("kids").innerHTML = ""; $("nav").innerHTML = ""; $("main").innerHTML = loginView(); return; }
+  $("kids").innerHTML = KIDS.map(k => `<button class="${k.id===kid?'on':''}" data-kid="${k.id}">${esc(k.name)} (${k.grade})</button>`).join("");
+  $("nav").innerHTML = TABS.map(([k,l]) => `<button class="${k===tab?'on':''}" data-tab="${k}">${l}</button>`).join("");
+  const views = {today: viewToday, bank: viewBank, ask: viewAsk, log: viewLog};
+  $("main").innerHTML = views[tab]();
+}
+
+// ---------- 오늘 ----------
+function viewToday(){
+  const k = kidObj(), items = db.plans.filter(p => p.kid === kid && p.date === today());
+  return `
+  <div class="card"><strong>${esc(k.name)} · ${today()}</strong></div>
+  <div class="card">
+    <div class="row">
+      <select id="pSub">${SUBJ[k.grade].map(s=>`<option>${s}</option>`).join("")}</select>
+      <input type="text" id="pTask" placeholder="할 분량 (예: 3단원 p.40~52)">
+      <button class="p" id="addPlan">추가</button>
+    </div>
+  </div>
+  <div class="card">
+    ${items.length ? items.map(p => `
+      <div class="item">
+        <input type="checkbox" data-toggle="${p.id}" ${p.done?'checked':''}>
+        <div style="flex:1"><span class="tag">${esc(p.subject)}</span> <span class="${p.done?'done':''}">${esc(p.task)}</span></div>
+        <button class="s" data-delplan="${p.id}">삭제</button>
+      </div>`).join("") : `<p class="muted">오늘 플랜이 아직 없어요. 위에서 추가해 주세요.</p>`}
+  </div>`;
+}
+
+// ---------- 문제 ----------
+function viewBank(){
+  const k = kidObj(), wrong = db.wrong[kid] || [];
+  const list = db.bank.filter(q => q.kid === kid);
+  return `
+  <div class="card">
+    <strong>문제 추가</strong>
+    <p class="muted" style="margin:6px 0">교과서나 문제집 문제를 붙여 넣고 정답과 해설을 적어 두세요.</p>
+    <div class="row" style="margin-bottom:8px">
+      <select id="qSub">${SUBJ[k.grade].map(s=>`<option>${s}</option>`).join("")}</select>
+      <input type="text" id="qUnit" placeholder="단원 (예: 분수의 덧셈)">
+    </div>
+    <textarea id="qText" placeholder="문제"></textarea>
+    <div class="row" style="margin:8px 0"><input type="text" id="qAns" placeholder="정답"></div>
+    <textarea id="qExp" placeholder="해설 (선택)" style="min-height:50px"></textarea>
+    <div class="row" style="margin-top:8px"><button class="p" id="addQ">문제 저장</button></div>
+  </div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>${esc(k.name)} 문제 ${list.length}개 · 오답 ${wrong.length}개</strong>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="s" id="randQ" ${list.length?'':'disabled'}>무작위로 풀기</button>
+      <button class="s" id="wrongQ" ${wrong.length?'':'disabled'}>오답만 풀기</button>
+      <button class="s" id="mathQ">수학 연산 풀기</button>
+    </div>
+  </div>
+  <div id="solve"></div>
+  <div class="card">
+    ${list.map(q => `
+      <div class="item">
+        <div style="flex:1"><span class="tag">${esc(q.subject)}</span> <span class="tag">${esc(q.unit||"")}</span>
+          <div style="margin-top:6px;white-space:pre-wrap">${esc(q.q)}</div></div>
+        <button class="s" data-delq="${q.id}">삭제</button>
+      </div>`).join("") || `<p class="muted">저장된 문제가 없어요.</p>`}
+  </div>`;
+}
+function showQuestion(q){
+  if (!q) { $("solve").innerHTML = `<div class="card muted">풀 문제가 없어요.</div>`; return; }
+  solving = q;
+  $("solve").innerHTML = `
+    <div class="card">
+      <div class="row"><span class="tag">${esc(q.subject)}</span> <span class="tag">${esc(q.unit||"")}</span></div>
+      <div style="margin:10px 0;white-space:pre-wrap;font-size:17px">${esc(q.q)}</div>
+      <div class="row"><input type="text" id="myAns" placeholder="내 답"><button class="p" id="check">채점</button></div>
+      <div id="result"></div>
+    </div>`;
+}
+function check(){
+  const q = solving, my = ($("myAns").value||"").replace(/\s/g,""), ok = my === String(q.a).replace(/\s/g,"");
+  db.wrong[kid] = db.wrong[kid] || [];
+  if (ok) db.wrong[kid] = db.wrong[kid].filter(x => x !== q.id);
+  else if (!db.wrong[kid].includes(q.id)) db.wrong[kid].push(q.id);
+  db.logs.push({id:uid(), kid, date:today(), subject:q.subject, minutes:0, correct:ok, note:"문제 풀이"});
+  save();
+  $("result").innerHTML = `<div class="box"><strong style="color:${ok?'var(--ok)':'var(--bad)'}">${ok?'정답!':'틀렸어요'}</strong>\n정답: ${esc(q.a)}${q.exp?"\n해설: "+esc(q.exp):""}</div>`;
+}
+function mathQ(){
+  const a = 1 + Math.floor(Math.random()*99), b = 1 + Math.floor(Math.random()*99);
+  const op = ["+","-","×"][Math.floor(Math.random()*3)];
+  const ans = op==="+" ? a+b : op==="-" ? a-b : a*b;
+  showQuestion({id:"m"+uid(), subject:"수학", unit:"연산 연습", q:`${a} ${op} ${b} = ?`, a:String(ans), exp:""});
+}
+
+// ---------- 질문 (무료 AI 앱에 붙여 넣기) ----------
+function viewAsk(){
+  const k = kidObj();
+  return `
+  <div class="card">
+    <strong>AI 선생님 질문 만들기</strong>
+    <p class="muted" style="margin:6px 0">막힌 문제를 적으면, 아이에게 맞는 질문 문장을 만들어 드려요. 복사해서 무료 AI 앱(Claude, ChatGPT 등)에 붙여 넣으세요.</p>
+    <div class="row" style="margin-bottom:8px">
+      <select id="aSub">${SUBJ[k.grade].map(s=>`<option>${s}</option>`).join("")}</select>
+    </div>
+    <textarea id="aQ" placeholder="막힌 문제나 궁금한 내용을 적어 주세요."></textarea>
+    <div class="row" style="margin-top:8px"><button class="p" id="makePrompt">질문 만들기</button></div>
+    <div id="promptOut"></div>
+  </div>`;
+}
+function makePrompt(){
+  const q = ($("aQ").value||"").trim(); if(!q) return;
+  const k = kidObj(), sub = $("aSub").value;
+  const text = `당신은 ${k.grade} 학생을 가르치는 친절한 선생님입니다. 학생 이름은 ${k.name}, 과목은 ${sub}입니다.\n정답을 바로 말하지 말고, 힌트를 먼저 주고 단계별로 설명해 주세요. 쉬운 한국어로 짧게 답해 주세요.\n\n질문: ${q}`;
+  $("promptOut").innerHTML = `<div class="box" id="ptext">${esc(text)}</div><div class="row" style="margin-top:8px"><button class="p" id="copyP">복사하기</button></div>`;
+}
+function copyPrompt(){
+  const text = $("ptext").textContent;
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => alert("복사했어요. AI 앱에 붙여 넣으세요.")).catch(() => fallbackCopy(text));
+  else fallbackCopy(text);
+}
+function fallbackCopy(text){
+  const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t);
+  t.select(); document.execCommand("copy"); t.remove(); alert("복사했어요. AI 앱에 붙여 넣으세요.");
+}
+
+// ---------- 기록 ----------
+function viewLog(){
+  const logs = db.logs.filter(l => l.kid === kid), k = kidObj();
+  const weekAgo = new Date(Date.now()-7*864e5);
+  const weekStr = weekAgo.getFullYear()+"-"+String(weekAgo.getMonth()+1).padStart(2,"0")+"-"+String(weekAgo.getDate()).padStart(2,"0");
+  const mins = logs.filter(l => l.date >= weekStr).reduce((a,l) => a+(+l.minutes||0), 0);
+  const graded = logs.filter(l => typeof l.correct === "boolean");
+  const rate = graded.length ? Math.round(100*graded.filter(l=>l.correct).length/graded.length) : null;
+  const bySub = {};
+  graded.forEach(l => { bySub[l.subject] = bySub[l.subject] || {ok:0,n:0}; bySub[l.subject].n++; if (l.correct) bySub[l.subject].ok++; });
+  return `
+  <div class="card">
+    <strong>공부 시간 기록</strong>
+    <div class="row" style="margin-top:8px">
+      <select id="lSub">${SUBJ[k.grade].map(s=>`<option>${s}</option>`).join("")}</select>
+      <input type="number" id="lMin" placeholder="분" min="0">
+      <input type="text" id="lNote" placeholder="메모 (선택)">
+      <button class="p" id="addLog">기록</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row" style="justify-content:space-around;text-align:center">
+      <div><div class="stat">${mins}분</div><div class="muted">최근 7일 공부 시간</div></div>
+      <div><div class="stat">${rate===null?'-':rate+'%'}</div><div class="muted">문제 정답률</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <strong>과목별 정답률</strong>
+    ${Object.keys(bySub).length ? Object.entries(bySub).map(([s,v]) => `<div class="item"><span>${esc(s)}</span><span style="margin-left:auto">${v.ok}/${v.n} (${Math.round(100*v.ok/v.n)}%)</span></div>`).join("") : `<p class="muted">아직 푼 문제가 없어요.</p>`}
+  </div>
+  <div class="card">
+    <strong>최근 기록</strong>
+    ${logs.slice().reverse().slice(0,30).map(l => `<div class="item"><span class="tag">${esc(l.date)}</span><span class="tag">${esc(l.subject)}</span><span>${l.minutes?l.minutes+'분 ':''}${esc(l.note||'')}</span></div>`).join("") || `<p class="muted">기록이 없어요.</p>`}
+  </div>`;
+}
+
+// ---------- 이벤트 (한 곳에서 처리) ----------
+$("kids").onclick = e => { const b = e.target.closest("button"); if (b) { kid = b.dataset.kid; solving = null; render(); } };
+$("nav").onclick = e => { const b = e.target.closest("button"); if (b) { tab = b.dataset.tab; solving = null; render(); } };
+$("main").onchange = e => {
+  const t = e.target.dataset.toggle;
+  if (t) change(() => { const p = db.plans.find(x => x.id === t); p.done = !p.done; });
+};
+$("main").onclick = e => {
+  const t = e.target;
+  if (t.id === "addPlan") { const task = $("pTask").value.trim(); if (!task) return;
+    change(() => db.plans.push({id:uid(), kid, date:today(), subject:$("pSub").value, task, done:false})); }
+  else if (t.dataset.delplan) change(() => db.plans = db.plans.filter(x => x.id !== t.dataset.delplan));
+  else if (t.id === "addQ") { const q = $("qText").value.trim(), a = $("qAns").value.trim(); if (!q || !a) return;
+    change(() => db.bank.push({id:uid(), kid, subject:$("qSub").value, unit:$("qUnit").value.trim(), q, a, exp:$("qExp").value.trim()})); }
+  else if (t.dataset.delq) change(() => db.bank = db.bank.filter(x => x.id !== t.dataset.delq));
+  else if (t.id === "randQ") { const l = db.bank.filter(q => q.kid === kid); showQuestion(l[Math.floor(Math.random()*l.length)]); }
+  else if (t.id === "wrongQ") { const ids = db.wrong[kid] || []; const l = db.bank.filter(q => ids.includes(q.id)); showQuestion(l[Math.floor(Math.random()*l.length)]); }
+  else if (t.id === "mathQ") mathQ();
+  else if (t.id === "check") check();
+  else if (t.id === "makePrompt") makePrompt();
+  else if (t.id === "copyP") copyPrompt();
+  else if (t.id === "login") fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e => alert("로그인 실패: " + e.message));
+  else if (t.id === "addLog") change(() => db.logs.push({id:uid(), kid, date:today(), subject:$("lSub").value, minutes:+$("lMin").value||0, note:$("lNote").value.trim()}));
+};
+
+initFirebase();
+render();
+</script>
+</body>
+</html>
