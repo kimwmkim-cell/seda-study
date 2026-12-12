@@ -54,10 +54,10 @@ button:disabled{opacity:.4}
 <script>
 // 1. Firebase 콘솔에서 복사한 설정 값을 아래에 붙여 넣으세요.
 const FIREBASE_CONFIG = {
-  apiKey: "여기에_붙여넣기",
-  authDomain: "여기에_붙여넣기",
-  projectId: "여기에_붙여넣기",
-  appId: "여기에_붙여넣기"
+  apiKey: "AIzaSyBZXD7rGm-lfSIwu1rqsVK3TaF3ANuukxA",
+  authDomain: "study-app-337f6.firebaseapp.com",
+  projectId: "study-app-337f6",
+  appId: "1:78955813376:web:e664a69afa83e7363216e5"
 };
 
 const SUBJ = {
@@ -292,7 +292,7 @@ $("main").onclick = e => {
   else if (t.id === "check") check();
   else if (t.id === "makePrompt") makePrompt();
   else if (t.id === "copyP") copyPrompt();
-  else if (t.id === "login") fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e => alert("로그인 실패: " + e.message));
+  else if (t.id === "login") fbAuth.signInWithRedirect(new firebase.auth.GoogleAuthProvider()).catch(e => alert("로그인 실패: " + e.message));
   else if (t.id === "addLog") change(() => db.logs.push({id:uid(), kid, date:today(), subject:$("lSub").value, minutes:+$("lMin").value||0, note:$("lNote").value.trim()}));
 };
 
